@@ -51,8 +51,7 @@ func (eg *Graph) compactLocked() {
 		if _, ok := eg.present[id]; !ok {
 			continue
 		}
-		eg.g.RemoveNode(id)
-		delete(eg.present, id)
+		eg.dropLocked(id)
 	}
 	if i > 0 { // drop the consumed prefix so order cannot grow unbounded either
 		eg.order = append(eg.order[:0], eg.order[i:]...)
@@ -77,8 +76,15 @@ func (eg *Graph) Sweep(cutoff time.Time) int {
 		}
 	}
 	for _, id := range stale {
-		eg.g.RemoveNode(id)
-		delete(eg.present, id)
+		eg.dropLocked(id)
 	}
 	return len(stale)
+}
+
+// dropLocked removes a node and forgets all bookkeeping associated with it.
+func (eg *Graph) dropLocked(id evidence.ID) {
+	eg.g.RemoveNode(id)
+	delete(eg.present, id)
+	delete(eg.hyps, id)
+	delete(eg.retracted, id)
 }

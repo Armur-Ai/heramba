@@ -69,11 +69,21 @@ type Graph struct {
 	bounds  Bounds
 	present map[evidence.ID]struct{}
 	order   []evidence.ID
+
+	// retraction bookkeeping (H2-GRAPH-05): hypotheses the graph can demote,
+	// and the set of observations that have been retracted.
+	hyps      map[evidence.ID]*evidence.Hypothesis
+	retracted map[evidence.ID]bool
 }
 
 // New returns an empty, unbounded temporal evidence graph.
 func New() *Graph {
-	return &Graph{g: campaign.NewGraph(), present: map[evidence.ID]struct{}{}}
+	return &Graph{
+		g:         campaign.NewGraph(),
+		present:   map[evidence.ID]struct{}{},
+		hyps:      map[evidence.ID]*evidence.Hypothesis{},
+		retracted: map[evidence.ID]bool{},
+	}
 }
 
 // AddEntity inserts or replaces a node of the given entity kind. t is the node's
