@@ -1,9 +1,13 @@
 package evidencegraph
 
 import (
+	"bytes"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/Armur-Ai/heramba/internal/assetgraph"
 	"github.com/Armur-Ai/heramba/internal/evidence"
 )
 
@@ -104,5 +108,56 @@ func TestSnapshotDeterministic(t *testing.T) {
 		if a.Nodes[i].ID != b.Nodes[i].ID {
 			t.Fatalf("node order differs at %d: %s vs %s", i, a.Nodes[i].ID, b.Nodes[i].ID)
 		}
+	}
+}
+
+// WriteSnapshot on a graph with no asset layer (or a synthetic one) succeeds.
+func TestWriteSnapshotSyntheticSucceeds(t *testing.T) {
+	eg := buildSyntheticGraph(t)
+
+	// No asset layer: exportable.
+	var buf bytes.Buffer
+	if err := eg.WriteSnapshot(&buf); err != nil {
+		t.Fatalf("WriteSnapshot (no asset layer): %v", err)
+	}
+	if !strings.Contains(buf.String(), "obs1") {
+		t.Fatalf("export missing node content: %s", buf.String())
+	}
+
+	// Synthetic asset layer: still exportable, and its adversary view is embedded.
+	ag := assetgraph.New(assetgraph.RealmSynthetic)
+	ag.AddNode(assetgraph.Node{ID: "svc-a", Kind: assetgraph.KindAsset, Label: "billing-decoy"})
+	eg.AttachAssetGraph(ag)
+	eg.LinkResourceToAsset("res1", "svc-a")
+
+	buf.Reset()
+	if err := eg.WriteSnapshot(&buf); err != nil {
+		t.Fatalf("WriteSnapshot (synthetic asset layer): %v", err)
+	}
+	if !strings.Contains(buf.String(), "asset_view") || !strings.Contains(buf.String(), "svc-a") {
+		t.Fatalf("synthetic asset view not embedded: %s", buf.String())
+	}
+}
+
+// H2-GRAPH-07 acceptance: exporting a graph whose asset layer is a REAL graph
+// fails closed with ErrRealGraphExposure and writes nothing.
+func TestWriteSnapshotRealFailsClosed(t *testing.T) {
+	eg := buildSyntheticGraph(t)
+
+	real := assetgraph.New(assetgraph.RealmReal)
+	real.AddNode(assetgraph.Node{ID: "prod-db", Kind: assetgraph.KindAsset, Label: "customer-db", CrownJewel: true})
+	eg.AttachAssetGraph(real)
+
+	var buf bytes.Buffer
+	err := eg.WriteSnapshot(&buf)
+	if !errors.Is(err, ErrRealGraphExposure) {
+		t.Fatalf("expected ErrRealGraphExposure, got %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("a refused export must leak nothing; wrote %d bytes: %q", buf.Len(), buf.String())
+	}
+	// The real node's label must never appear in any output.
+	if strings.Contains(buf.String(), "customer-db") || strings.Contains(buf.String(), "prod-db") {
+		t.Fatal("real asset leaked into export")
 	}
 }

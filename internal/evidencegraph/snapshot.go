@@ -1,11 +1,30 @@
 package evidencegraph
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"sort"
 
+	"github.com/Armur-Ai/heramba/internal/assetgraph"
 	"github.com/Armur-Ai/heramba/internal/campaign"
 	"github.com/Armur-Ai/heramba/internal/evidence"
 )
+
+// ErrRealGraphExposure is returned by WriteSnapshot when the graph's attached
+// asset/attack-path layer is a Real graph. It is the same sentinel the
+// assetgraph serializer fails closed with, re-exported so callers can match on
+// one error: the evidence graph never serialises a real asset topology outward
+// (H2-GRAPH-07, honouring the assetgraph real-graph-never-serialises guarantee).
+var ErrRealGraphExposure = assetgraph.ErrRealGraphExposure
+
+// export is the on-the-wire envelope WriteSnapshot emits: the evidence-plane
+// topology plus, only when an asset layer is attached and synthetic, its
+// sanitised adversary view.
+type export struct {
+	Snapshot  Snapshot        `json:"snapshot"`
+	AssetView json.RawMessage `json:"asset_view,omitempty"`
+}
 
 // Snapshot is a serialisable, point-in-time copy of the temporal evidence
 // graph's topology (H2-GRAPH-07): every node, every provenanced edge, and the
@@ -99,4 +118,43 @@ func LoadSnapshot(s Snapshot) (*Graph, error) {
 		eg.retracted[id] = true
 	}
 	return eg, nil
+}
+
+// WriteSnapshot serialises the graph to w for export across a trust boundary.
+// It FAILS CLOSED: if an asset/attack-path layer is attached and is anything
+// other than a Synthetic graph, nothing is written and ErrRealGraphExposure is
+// returned — the defender's real asset topology can never leave this way. When
+// a synthetic asset layer is attached, its sanitised adversary view is embedded
+// (via assetgraph's own fail-closed serializer, a second structural guard).
+//
+// The guarantee is "leaks nothing on refusal": the whole payload is marshalled
+// into a buffer first, so a Real-layer graph writes zero bytes to w.
+func (eg *Graph) WriteSnapshot(w io.Writer) error {
+	eg.mu.RLock()
+	defer eg.mu.RUnlock()
+
+	// First guard: realm check before any work. Only a Synthetic asset layer is
+	// ever eligible for export; an unset or Real realm fails closed.
+	if eg.assets != nil && eg.assets.Realm != assetgraph.RealmSynthetic {
+		return ErrRealGraphExposure
+	}
+
+	var assetView json.RawMessage
+	if eg.assets != nil {
+		// Second guard: route the asset layer through assetgraph's serializer,
+		// which itself refuses a non-synthetic graph. Writing into a buffer keeps
+		// the "nothing leaks on refusal" property.
+		var buf bytes.Buffer
+		if err := eg.assets.WriteAdversaryView(&buf); err != nil {
+			return err // ErrRealGraphExposure, leaking nothing
+		}
+		assetView = json.RawMessage(bytes.TrimSpace(buf.Bytes()))
+	}
+
+	payload, err := json.MarshalIndent(export{Snapshot: eg.snapshotLocked(), AssetView: assetView}, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(payload)
+	return err
 }
