@@ -57,6 +57,9 @@ type Engine struct {
 	// or empty restrictor is a pure no-op, so wiring it changes nothing until a
 	// kernel-minted action installs a restriction.
 	restrictor *ratelimit.SourceRestrictor
+	// upstreamDial, when set, dials the reverse-proxy upstream (the egress
+	// firewall seam). It is engine-level so Reload preserves it.
+	upstreamDial DialContextFunc
 }
 
 // engineState is the reloadable snapshot of config-derived runtime state.
@@ -96,10 +99,26 @@ type ctxKey int
 // response modifier can decide to inject a counter-agent lure.
 const ctxFlagAgentic ctxKey = iota
 
+// DialContextFunc is a context-aware dialer (matches net.Dialer.DialContext and
+// egress.Firewall.DialContext).
+type DialContextFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// Option customises an Engine at construction. Options are applied before the
+// initial state is built, and are retained so Reload preserves them.
+type Option func(*Engine)
+
+// WithUpstreamDialContext routes the reverse proxy's upstream connections
+// through the given dialer — the seam the egress firewall plugs into so the
+// proxy only reaches allowlisted hosts (H3-ENF-03). It has no effect in
+// honeypot-only mode (no upstream).
+func WithUpstreamDialContext(d DialContextFunc) Option {
+	return func(e *Engine) { e.upstreamDial = d }
+}
+
 // New assembles an edge Engine from config. In PROTECT mode it enables response
 // normalization and a tarpit. An upstream (reverse-proxy target) is optional in
 // observe mode (no upstream => honeypot-only: decoys + 404).
-func New(cfg config.Config, sink alert.Sink) (*Engine, error) {
+func New(cfg config.Config, sink alert.Sink, opts ...Option) (*Engine, error) {
 	cls := classify.NewWithOptions(classify.Options{
 		CadenceRPS:   cfg.Classifier.CadenceRPS,
 		EnumDistinct: cfg.Classifier.EnumDistinct,
@@ -107,6 +126,9 @@ func New(cfg config.Config, sink alert.Sink) (*Engine, error) {
 		AgenticAt:    cfg.Classifier.AgenticAt,
 	})
 	e := &Engine{cls: cls, hist: newScoreHistogram()}
+	for _, o := range opts {
+		o(e)
+	}
 	st, err := e.buildState(cfg, sink)
 	if err != nil {
 		return nil, err
@@ -151,6 +173,14 @@ func (e *Engine) buildState(cfg config.Config, sink alert.Sink) (*engineState, e
 		rp := httputil.NewSingleHostReverseProxy(u)
 		if st.norm != nil || st.counterOn {
 			rp.ModifyResponse = e.modifyResponse
+		}
+		if e.upstreamDial != nil {
+			// Route upstream connections through the egress firewall. Clone the
+			// default transport's timeouts and only override the dialer so a
+			// blocked dial fails the proxy request (502) and emits an event.
+			tr := http.DefaultTransport.(*http.Transport).Clone()
+			tr.DialContext = e.upstreamDial
+			rp.Transport = tr
 		}
 		st.proxy = rp
 	}
