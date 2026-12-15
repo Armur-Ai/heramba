@@ -15,6 +15,7 @@ import (
 
 	"github.com/Armur-Ai/heramba/internal/admin"
 	"github.com/Armur-Ai/heramba/internal/alert"
+	"github.com/Armur-Ai/heramba/internal/bizlogic"
 	"github.com/Armur-Ai/heramba/internal/config"
 	"github.com/Armur-Ai/heramba/internal/dashboard"
 	"github.com/Armur-Ai/heramba/internal/deception"
@@ -138,6 +139,12 @@ func runServe(args []string) {
 		} else {
 			world := deception.GenerateWorld(*deceptionSeed, 8, 6, 20)
 			app := deception.NewApp(world)
+			// Business-logic monitor (H2-SEQ-01): run the sequence-aware bizlogic
+			// detector over the deception app's interactions, emitting
+			// object-authorization (BOLA/IDOR) and workflow-sequence findings into
+			// the same pipeline (counting → intel → evidence). This wires the
+			// previously-unreachable internal/bizlogic into the serve/intel path.
+			bizMon := bizlogic.NewMonitor(deceptionBizlogicSpec(), counting.Emit)
 			app.OnInteraction = func(in deception.Interaction) {
 				if in.CanaryHit != "" {
 					_ = ingestWith(store, event.Deception(event.KindCanaryTriggered, in.SourceKey, in.CanaryHit, "synthetic token used in deception app"))
@@ -149,6 +156,8 @@ func runServe(args []string) {
 				}
 				_ = ingestWith(store, event.New(event.KindProbe, sev, in.SourceKey, in.Path, "deception-app "+in.Method+" "+in.Path).
 					WithLabel("note", in.Note).WithLabel("sensor", "deception"))
+				// Sequence-aware business-logic analysis over the same interaction.
+				_, _ = bizMon.Observe(interactionToRequest(in))
 			}
 			engine.SetHoneypot(app)
 			fmt.Printf("  DECEPTION: synthetic app mounted (seed=%d, %d users, %d projects) for non-decoy paths.\n",
