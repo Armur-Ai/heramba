@@ -29,6 +29,8 @@ func main() {
 		runReplay(os.Args[2:])
 	case "report":
 		runReport(os.Args[2:])
+	case "incident":
+		runIncident(os.Args[2:])
 	case "quickstart":
 		runQuickstart(os.Args[2:])
 	case "decoys":
@@ -70,6 +72,7 @@ commands:
   dashboard    dark enterprise web dashboard (browser) over the event stream
   replay       feed a recorded JSONL capture through the configured alert sinks
   report       render a shareable incident report (markdown/html) from a capture
+  incident     build an investigation chain (evidence + shadow actions) from a capture
   quickstart   detect your stack and generate a tailored .heramba.yml
   decoys       generate and list decoys / canary tokens
   config       create, inspect, or lint configuration
