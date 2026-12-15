@@ -21,6 +21,9 @@ type Config struct {
 	Exceptions *ExceptionSet
 	// Emitter writes violation evidence. Nil disables emission (evaluate-only).
 	Emitter *Emitter
+	// Provider supplies the environment snapshot for periodic Run. Nil disables
+	// periodic evaluation (event-triggered CheckSubject still works).
+	Provider SubjectProvider
 	// Clock is the time source. Nil uses the real clock.
 	Clock Clock
 }
