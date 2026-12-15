@@ -83,3 +83,12 @@ func (p Planner) Plan(s Situation) []Action {
 	}
 	return out
 }
+
+// Recommend returns the planner's proposals as inert Recommendations. This is
+// the only shape in which the planner's (ultimately heuristic) output leaves the
+// planner: a Recommendation carries no authority, so nothing the planner
+// proposes can take effect until it has crossed the guardrail kernel. It makes
+// the inert-proposal boundary explicit at the planner's edge (H1-ACT-07).
+func (p Planner) Recommend(s Situation) []Recommendation {
+	return Recommendations(p.Plan(s)...)
+}
