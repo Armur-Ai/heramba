@@ -99,6 +99,21 @@ Honest claims only (invariant 10):
   adapter's and the verification subsystem's job (streams ENF/VER), not the
   kernel's.
 
+## Measured cost
+
+Microbenchmarks (`kernel_bench_test.go`, Apple M5 Pro, `go test -bench`):
+
+| Operation                         | ns/op | allocs/op |
+|-----------------------------------|-------|-----------|
+| `Kernel.Authorize` (allow)        | ~307  | 7         |
+| `Kernel.Authorize` (deny)         | ~70   | 4         |
+| `Kernel.Authorize` (allow+budget) | ~361  | 8         |
+| `BlastBudget.Reserve`             | ~93   | 1         |
+
+These bound the chokepoint's cost for later regression tracking (the budget's
+reservation is amortised O(1) regardless of cap size). They are a point
+measurement on one machine, not a throughput or latency claim.
+
 ## Where it lives
 
 | Concern                         | File                         |
