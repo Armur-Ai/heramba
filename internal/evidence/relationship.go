@@ -16,6 +16,20 @@ const (
 	RelPrecedes    RelKind = "precedes"     // temporal ordering within a session/campaign
 	RelPartOf      RelKind = "part_of"      // event/session → campaign
 	RelTargets     RelKind = "targets"      // event → asset/decoy
+
+	// Temporal evidence-graph relationship vocabulary (H2-GRAPH-01). These edge
+	// kinds let the graph express the full entity set {identity, session,
+	// resource, service, workload, observation, finding, hypothesis, action,
+	// incident} without forking a second edge type. Each is still an
+	// evidence.Relationship: provenance-carrying, confidence-bearing, directed.
+	RelObservedAccess  RelKind = "observed_access"      // session/identity → resource: an access we literally observed (Fact-grade)
+	RelSharedResource  RelKind = "shared_resource"      // entity ↔ entity linked by a common resource — inference, NOT common ownership
+	RelTemporalAssoc   RelKind = "temporal_association" // co-occurrence in a time window — inference, NEVER causation
+	RelOwnership       RelKind = "ownership"            // identity → resource/service, from authoritative config (not inferred from behaviour)
+	RelAuthentication  RelKind = "authentication"       // session → identity established by an authentication event
+	RelEvidenceDep     RelKind = "evidence_dependency"  // finding/hypothesis → the observation(s) it rests on (the fusion DAG edge)
+	RelPolicyViolation RelKind = "policy_violation"     // observation/action → the invariant/policy it violates
+	RelActionAssoc     RelKind = "action_association"   // action → the finding/incident it responds to
 )
 
 // Relationship is a typed, directed, timestamped edge with its own provenance
@@ -50,9 +64,17 @@ func NewRelationship(kind RelKind, from, to ID, conf Confidence) Relationship {
 // opposed to a direct restatement of observation).
 func (r Relationship) IsInference() bool {
 	switch r.Kind {
-	case RelSameActor, RelSupports, RelContradicts, RelTargets:
+	case RelSameActor, RelSupports, RelContradicts, RelTargets,
+		RelSharedResource, RelTemporalAssoc:
+		// shared_resource and temporal_association are *correlations*: a shared
+		// resource is not common ownership, and co-occurrence in time is not
+		// causation. Both must read below 1.0 and be flagged as inference so an
+		// explanation never presents them as proven links.
 		return true
 	default:
+		// observed_access, authentication, evidence_dependency, policy_violation
+		// and ownership restate a recorded observation or an authoritative
+		// configuration link — not a probabilistic guess.
 		return false
 	}
 }
