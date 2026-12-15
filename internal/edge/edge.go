@@ -51,6 +51,12 @@ type Engine struct {
 	honeypot http.Handler         // optional deception app; set via SetHoneypot, not reloaded
 	hist     *ScoreHistogram      // cumulative per-request agentic-score histogram
 	st       atomic.Pointer[engineState]
+	// restrictor holds enforcement-installed per-source rate restrictions set by
+	// the decision plane (H3-ENF-02). It is engine-level (not reloaded) because
+	// its entries are authorised actions, not config. It is nil-safe: an unset
+	// or empty restrictor is a pure no-op, so wiring it changes nothing until a
+	// kernel-minted action installs a restriction.
+	restrictor *ratelimit.SourceRestrictor
 }
 
 // engineState is the reloadable snapshot of config-derived runtime state.
@@ -75,6 +81,13 @@ func (e *Engine) state() *engineState { return e.st.Load() }
 // an autonomous agent gets a coherent, engaging fake application. It has no
 // effect when a reverse-proxy upstream is configured.
 func (e *Engine) SetHoneypot(h http.Handler) { e.honeypot = h }
+
+// SetRestrictor wires the enforcement plane's per-source rate restrictor into
+// the edge. The edge consults it on the hot path in PROTECT mode: a source
+// under a live, kernel-authorised restriction is throttled exactly like the
+// static limiter. Passing nil (the default) disables it. It is safe to call
+// once at startup before serving.
+func (e *Engine) SetRestrictor(r *ratelimit.SourceRestrictor) { e.restrictor = r }
 
 // ctxKey is a private request-context key type.
 type ctxKey int
@@ -261,6 +274,24 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. Real application traffic.
+	// 3a. Enforcement-installed per-source restriction (protect mode only). This
+	// is a kernel-authorised containment action applied inline; the restrictor
+	// is nil/empty unless the decision plane installed a restriction, so this is
+	// a no-op in the common case and never engages in observe mode.
+	if st.cfg.Mode == config.ModeProtect {
+		if allowed, restricted := e.restrictor.Allow(ip); restricted && !allowed {
+			st.sink.Emit(event.New(event.KindRateLimited, event.SeverityMedium, ip, r.URL.Path,
+				"source under an enforced per-source rate restriction").
+				WithLabel("enforced", "true"))
+			if st.norm != nil {
+				st.norm.Apply(w.Header())
+			}
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("429 too many requests\n"))
+			return
+		}
+	}
 	// Rate limit abusive sources (protect mode only).
 	if st.limiter != nil && !st.limiter.Allow(ip) {
 		st.sink.Emit(event.New(event.KindRateLimited, event.SeverityMedium, ip, r.URL.Path,
