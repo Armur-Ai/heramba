@@ -108,6 +108,16 @@ func runServe(args []string) {
 	// dashboard's controls and the SIGHUP handler both go through it.
 	lc := newLiveControl(cfg, engine)
 
+	// Enforcement mechanism (H3-ENF-02): wire the production edge rate-restrict
+	// adapter's shared restrictor into the edge so a kernel-authorised
+	// per-source restriction takes effect inline. The adapter is the
+	// kernel-guarded executor the decision plane submits authorised actions to;
+	// it holds no credentials and only ever acts on a minted AuthorizedAction.
+	// The restrictor stays empty (a no-op) until an authorised action installs a
+	// restriction, so this changes nothing in observe mode.
+	restrictor, enfAdapter := buildEdgeEnforcement(cfg, counting)
+	engine.SetRestrictor(restrictor)
+
 	// Opt-in: auto-mount the synthetic deception app for non-decoy paths when
 	// running honeypot-only (no upstream). Its interactions feed the same
 	// evidence store, so the intelligence rollup sees deception-app touches too.
@@ -187,6 +197,17 @@ func runServe(args []string) {
 	} else {
 		fmt.Println("  PROTECT mode: inline — response normalization + tarpit on flagged sources.")
 	}
+	// Honestly surface the wired enforcement adapter and whether it can act.
+	caps := enfAdapter.Capabilities()
+	armed := "shadow (observe: no action is enforced)"
+	if cfg.Mode == config.ModeProtect {
+		armed = "armed (protect: authorised restrictions take effect inline)"
+	}
+	enfState := "ready"
+	if err := enfAdapter.ValidateConfig(); err != nil {
+		enfState = "misconfigured: " + err.Error()
+	}
+	fmt.Printf("  ENFORCE: adapter %q [%s] — %s; %s\n", caps.Name, caps.Description, enfState, armed)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
