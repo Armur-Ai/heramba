@@ -11,11 +11,13 @@ docs/demos/*.gif
 # Editor / OS
 .DS_Store
 .idea/
+.claude/
 *.swp
 
-# Private implementation plan — competitive, not for the public repo
+# Private implementation plans — competitive, not for the public repo
 # (public architecture stays in docs/architecture/)
 IMPLEMENTATION_PLAN.md
+IMPLEMENTATION.md
 /private/
 NEXT_SESSION.md
 future_ideas.md
