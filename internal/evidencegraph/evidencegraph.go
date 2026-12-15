@@ -64,11 +64,16 @@ var (
 type Graph struct {
 	mu sync.RWMutex
 	g  *campaign.Graph
+
+	// bounded-growth bookkeeping (H2-GRAPH-03)
+	bounds  Bounds
+	present map[evidence.ID]struct{}
+	order   []evidence.ID
 }
 
-// New returns an empty temporal evidence graph.
+// New returns an empty, unbounded temporal evidence graph.
 func New() *Graph {
-	return &Graph{g: campaign.NewGraph()}
+	return &Graph{g: campaign.NewGraph(), present: map[evidence.ID]struct{}{}}
 }
 
 // AddEntity inserts or replaces a node of the given entity kind. t is the node's
@@ -78,6 +83,8 @@ func (eg *Graph) AddEntity(id evidence.ID, kind campaign.NodeKind, label string,
 	eg.mu.Lock()
 	defer eg.mu.Unlock()
 	eg.g.AddNode(campaign.Node{ID: id, Kind: kind, Label: label, Time: t.UTC()})
+	eg.trackLocked(id)
+	eg.compactLocked()
 }
 
 // AddObservation is a convenience for the common case: record a SecurityEvent
