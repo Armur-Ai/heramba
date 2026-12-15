@@ -62,6 +62,38 @@ func (g *Graph) AddEdge(r evidence.Relationship) error {
 // Node returns a node by ID.
 func (g *Graph) Node(id evidence.ID) (Node, bool) { n, ok := g.nodes[id]; return n, ok }
 
+// RemoveNode deletes a node and every edge incident to it, keeping the out/in
+// adjacency consistent. It is the primitive that lets a graph bound its growth
+// via expiry/compaction (no full rebuild). It is a no-op if the node is absent.
+func (g *Graph) RemoveNode(id evidence.ID) {
+	if _, ok := g.nodes[id]; !ok {
+		return
+	}
+	// Drop this node's outgoing edges from the in-adjacency of each target.
+	for _, e := range g.out[id] {
+		g.in[e.To] = removeEdges(g.in[e.To], id, e.To)
+	}
+	// Drop this node's incoming edges from the out-adjacency of each source.
+	for _, e := range g.in[id] {
+		g.out[e.From] = removeEdges(g.out[e.From], e.From, id)
+	}
+	delete(g.out, id)
+	delete(g.in, id)
+	delete(g.nodes, id)
+}
+
+// removeEdges returns es with every edge matching the given endpoints removed.
+func removeEdges(es []evidence.Relationship, from, to evidence.ID) []evidence.Relationship {
+	out := es[:0:0]
+	for _, e := range es {
+		if e.From == from && e.To == to {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // NodeCount / EdgeCount report graph size (edge count counts each edge once).
 func (g *Graph) NodeCount() int { return len(g.nodes) }
 func (g *Graph) EdgeCount() int {
