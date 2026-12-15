@@ -20,6 +20,7 @@ import (
 	"github.com/Armur-Ai/heramba/internal/deception"
 	"github.com/Armur-Ai/heramba/internal/decoy"
 	"github.com/Armur-Ai/heramba/internal/edge"
+	"github.com/Armur-Ai/heramba/internal/egress"
 	"github.com/Armur-Ai/heramba/internal/event"
 	"github.com/Armur-Ai/heramba/internal/evidence"
 	"github.com/Armur-Ai/heramba/internal/intel"
@@ -99,7 +100,12 @@ func runServe(args []string) {
 	// Ring buffer of recent events for the admin events API + web dashboard.
 	ring := alert.NewRing(200)
 	counting := alert.Count(alert.MultiSink{alertSink, ingestor, advisor, ring})
-	engine, err := edge.New(cfg, counting)
+	// Egress firewall (H3-ENF-03): deny-by-default callback/SSRF/exfil control,
+	// wired as the reverse proxy's upstream dialer. Off unless configured;
+	// logs-not-blocks in observe; deny-by-default in protect. Blocks/observations
+	// emit high-signal events into the same evidence pipeline.
+	egressFW := buildEgressFirewall(cfg, counting)
+	engine, err := edge.New(cfg, counting, edge.WithUpstreamDialContext(egressFW.DialContext))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "heramba: %v\n", err)
 		os.Exit(1)
@@ -208,6 +214,14 @@ func runServe(args []string) {
 		enfState = "misconfigured: " + err.Error()
 	}
 	fmt.Printf("  ENFORCE: adapter %q [%s] — %s; %s\n", caps.Name, caps.Description, enfState, armed)
+	switch egressFW.Mode() {
+	case egress.ModeEnforce:
+		fmt.Printf("  EGRESS: deny-by-default firewall ON (%d allowed host(s)); out-of-policy upstream dials are blocked.\n", len(cfg.Egress.AllowedHosts))
+	case egress.ModeObserve:
+		fmt.Println("  EGRESS: observe (logs-not-blocks): out-of-policy upstream dials are reported, not blocked.")
+	default:
+		fmt.Println("  EGRESS: firewall off (set egress.enabled + allowed_hosts to contain callbacks).")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
