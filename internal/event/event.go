@@ -49,6 +49,7 @@ const (
 	KindRateLimited     Kind = "rate_limited"     // a source exceeded its request-rate budget
 	KindCounterDeployed Kind = "counter_deployed" // a counter-agent prompt decoy was injected
 	KindProbe           Kind = "probe"            // suspicious probing of real surface
+	KindIntegrityDrift  Kind = "integrity_drift"  // protected state changed out-of-band (no authorised change)
 )
 
 // Event is one detection. It is JSON-serializable for alert sinks and audit.
