@@ -60,6 +60,22 @@ type Engine struct {
 	// upstreamDial, when set, dials the reverse-proxy upstream (the egress
 	// firewall seam). It is engine-level so Reload preserves it.
 	upstreamDial DialContextFunc
+	// budget, when set, registers the edge's inline effects (static rate limit,
+	// tarpit) against the kernel's blast-radius budget (H3-ENF-04). Nil-safe.
+	budget InlineBudget
+}
+
+// InlineBudget is the tiny seam through which the edge's inline effects register
+// their impact against the guardrail kernel's blast-radius budget (H3-ENF-04),
+// so an inline throttle counts toward the same aggregate cap as a minted action.
+// The edge depends only on this method, not the whole strategy plane;
+// strategy.InlineBudgetAccountant satisfies it.
+type InlineBudget interface {
+	// AccountInline records an inline effect on a bounded subject at an impact
+	// level ("none"/"low"/"medium"/"high") and reports whether it fit within the
+	// aggregate budget. A false result means the subject's blast-radius cap is
+	// reached.
+	AccountInline(subjectKind, subjectID, impactLevel string) bool
 }
 
 // engineState is the reloadable snapshot of config-derived runtime state.
@@ -91,6 +107,13 @@ func (e *Engine) SetHoneypot(h http.Handler) { e.honeypot = h }
 // static limiter. Passing nil (the default) disables it. It is safe to call
 // once at startup before serving.
 func (e *Engine) SetRestrictor(r *ratelimit.SourceRestrictor) { e.restrictor = r }
+
+// SetInlineBudget wires the kernel's blast-radius budget into the edge so inline
+// effects (static rate limit, tarpit) register their impact against it
+// (H3-ENF-04). Passing nil (the default) disables accounting; it never changes
+// whether an effect is applied, only that its impact is counted and a
+// budget-exhausted breach is surfaced.
+func (e *Engine) SetInlineBudget(b InlineBudget) { e.budget = b }
 
 // ctxKey is a private request-context key type.
 type ctxKey int
@@ -324,8 +347,15 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Rate limit abusive sources (protect mode only).
 	if st.limiter != nil && !st.limiter.Allow(ip) {
-		st.sink.Emit(event.New(event.KindRateLimited, event.SeverityMedium, ip, r.URL.Path,
-			"source exceeded request-rate budget"))
+		ev := event.New(event.KindRateLimited, event.SeverityMedium, ip, r.URL.Path,
+			"source exceeded request-rate budget")
+		// Register this inline throttle against the aggregate blast-radius budget
+		// (H3-ENF-04). It still applies regardless — accounting never reduces
+		// protection — but a breach of the aggregate cap is surfaced for escalation.
+		if e.budget != nil && !e.budget.AccountInline("source_key", ip, "low") {
+			ev = ev.WithLabel("budget", "exhausted")
+		}
+		st.sink.Emit(ev)
 		if st.norm != nil {
 			st.norm.Apply(w.Header())
 		}
@@ -335,6 +365,11 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st.cfg.Mode == config.ModeProtect && v.Label == "agentic-suspected" && st.jit != nil {
+		// The tarpit is an inline effect; register its (low) impact against the
+		// blast-radius budget before applying it (H3-ENF-04).
+		if e.budget != nil {
+			e.budget.AccountInline("source_key", ip, "low")
+		}
 		st.jit.Sleep(r.Context()) // tarpit flagged sources
 	}
 	if st.counterOn && v.Label == "agentic-suspected" {
