@@ -2,25 +2,48 @@ package main
 
 import (
 	"net/url"
+	"time"
 
 	"github.com/Armur-Ai/heramba/internal/alert"
 	"github.com/Armur-Ai/heramba/internal/config"
 	"github.com/Armur-Ai/heramba/internal/egress"
 	"github.com/Armur-Ai/heramba/internal/enforce"
 	"github.com/Armur-Ai/heramba/internal/ratelimit"
+	"github.com/Armur-Ai/heramba/internal/strategy"
 )
 
+// edgeEnforcement bundles the production edge enforcement plane serve wires up:
+// the kernel-guarded rate-restrict adapter, the shared source restrictor the
+// edge consults inline, the strategy engine authorised actions flow through,
+// and the one blast-radius budget shared between that engine's kernel and the
+// edge's inline-effect accountant (H3-ENF-04).
+type edgeEnforcement struct {
+	restrictor *ratelimit.SourceRestrictor
+	adapter    *enforce.EdgeRateLimiter
+	engine     *strategy.Engine
+	budget     *strategy.BlastBudget
+}
+
+// inlineAccountant returns an accountant over the shared budget for the edge's
+// inline effects, so inline and minted effects draw down one pool.
+func (e *edgeEnforcement) inlineAccountant() *strategy.InlineBudgetAccountant {
+	return strategy.NewInlineAccountant(e.budget)
+}
+
 // buildEdgeEnforcement constructs the production edge rate-restrict enforcement
-// adapter (H3-ENF-02) and the shared source restrictor the edge consults on its
-// hot path. The restrictor is returned so serve can wire it into the edge; the
-// adapter is the kernel-guarded strategy.Executor the decision plane submits
-// authorised rate-restrict actions to.
+// plane (H3-ENF-02 + H3-ENF-04). The adapter is the kernel-guarded
+// strategy.Executor the decision plane submits authorised rate-restrict actions
+// to; the restrictor is what serve wires into the edge; the engine routes every
+// action through the guardrail kernel; and a single BlastBudget is shared
+// between the engine's kernel and the edge's inline accountant.
 //
-// The restriction rate/burst come from the edge's configured rate limit, with a
-// conservative default (1 req/s, burst 1) when none is configured, so an
-// enforced restriction is always meaningfully tight. Enforcement audit events
-// are emitted into the provided sink (the same evidence pipeline the edge uses).
-func buildEdgeEnforcement(cfg config.Config, sink alert.Sink) (*ratelimit.SourceRestrictor, *enforce.EdgeRateLimiter) {
+// The engine's posture follows the runtime mode: enforce in PROTECT, shadow
+// (validate-only) in OBSERVE, so OBSERVE mints nothing. The restriction rate/
+// burst come from the configured rate limit with a conservative default
+// (1 req/s, burst 1). The budget has no per-subject cap by default (accounting
+// only — it tracks aggregate impact without tripping under ordinary load); a
+// customer can configure caps later. Audit events are emitted into the sink.
+func buildEdgeEnforcement(cfg config.Config, sink alert.Sink) *edgeEnforcement {
 	rps := cfg.RateLimitRPS
 	if rps <= 0 {
 		rps = 1
@@ -31,7 +54,16 @@ func buildEdgeEnforcement(cfg config.Config, sink alert.Sink) (*ratelimit.Source
 	}
 	restrictor := ratelimit.NewSourceRestrictor()
 	adapter := enforce.NewEdgeRateLimiter(restrictor, sink, rps, burst)
-	return restrictor, adapter
+
+	posture := strategy.ModeShadow
+	if cfg.Mode == config.ModeProtect {
+		posture = strategy.ModeEnforce
+	}
+	budget := strategy.NewBlastBudget(time.Minute, 0) // accounting-only default: no per-subject cap
+	engine := strategy.NewEngine(strategy.DefaultPolicy(), posture, adapter)
+	engine.SetBudget(budget)
+
+	return &edgeEnforcement{restrictor: restrictor, adapter: adapter, engine: engine, budget: budget}
 }
 
 // egressPosture maps the runtime config onto the egress firewall's posture:

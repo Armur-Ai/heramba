@@ -121,8 +121,12 @@ func runServe(args []string) {
 	// it holds no credentials and only ever acts on a minted AuthorizedAction.
 	// The restrictor stays empty (a no-op) until an authorised action installs a
 	// restriction, so this changes nothing in observe mode.
-	restrictor, enfAdapter := buildEdgeEnforcement(cfg, counting)
-	engine.SetRestrictor(restrictor)
+	enf := buildEdgeEnforcement(cfg, counting)
+	engine.SetRestrictor(enf.restrictor)
+	// Share ONE blast-radius budget between the enforcement engine's kernel
+	// (minted actions) and the edge's inline effects (H3-ENF-04), so inline
+	// throttles/tarpits count toward the same aggregate cap as minted actions.
+	engine.SetInlineBudget(enf.inlineAccountant())
 
 	// Opt-in: auto-mount the synthetic deception app for non-decoy paths when
 	// running honeypot-only (no upstream). Its interactions feed the same
@@ -204,13 +208,13 @@ func runServe(args []string) {
 		fmt.Println("  PROTECT mode: inline — response normalization + tarpit on flagged sources.")
 	}
 	// Honestly surface the wired enforcement adapter and whether it can act.
-	caps := enfAdapter.Capabilities()
+	caps := enf.adapter.Capabilities()
 	armed := "shadow (observe: no action is enforced)"
 	if cfg.Mode == config.ModeProtect {
 		armed = "armed (protect: authorised restrictions take effect inline)"
 	}
 	enfState := "ready"
-	if err := enfAdapter.ValidateConfig(); err != nil {
+	if err := enf.adapter.ValidateConfig(); err != nil {
 		enfState = "misconfigured: " + err.Error()
 	}
 	fmt.Printf("  ENFORCE: adapter %q [%s] — %s; %s\n", caps.Name, caps.Description, enfState, armed)
@@ -225,6 +229,24 @@ func runServe(args []string) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Auto-reversal loop: expire enforced actions whose duration elapsed, rolling
+	// them back through the kernel-guarded adapter. This is the expiry half of
+	// the enforcement lifecycle (H3-ENF-02); it is a harmless no-op until the
+	// decision engine submits actions. Also sweep self-expired edge restrictions.
+	go func() {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				enf.engine.Tick()
+				enf.restrictor.Sweep()
+			}
+		}
+	}()
 
 	// SIGHUP hot-reloads the detection surface and alert wiring from the config
 	// file without dropping connections. The listen sockets and TLS are NOT
