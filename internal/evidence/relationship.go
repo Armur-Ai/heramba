@@ -44,6 +44,13 @@ type Relationship struct {
 	Confidence Confidence `json:"confidence"`
 	CreatedAt  time.Time  `json:"created_at"`
 	Note       string     `json:"note,omitempty"`
+	// Provenance records which sensor/derivation produced this edge and when.
+	// An edge is a piece of evidence, not a fact: a link asserted with no
+	// provenance cannot be audited back to a source, so the temporal evidence
+	// graph (H2-GRAPH-02) rejects it. It stays optional on the bare type for
+	// backward compatibility with the campaign graph's intra-session edges; the
+	// graph layer is where presence is enforced.
+	Provenance Provenance `json:"provenance,omitempty"`
 }
 
 // NewRelationship builds a typed edge. Inference edges should pass a confidence
@@ -59,6 +66,23 @@ func NewRelationship(kind RelKind, from, to ID, conf Confidence) Relationship {
 		CreatedAt:  time.Now().UTC(),
 	}
 }
+
+// NewProvenancedRelationship builds a typed edge that carries provenance. This
+// is the constructor the temporal evidence graph uses: every edge it accepts
+// must name the sensor/derivation it came from so the link is auditable.
+func NewProvenancedRelationship(kind RelKind, from, to ID, conf Confidence, prov Provenance) Relationship {
+	r := NewRelationship(kind, from, to, conf)
+	if prov.RecordedAt.IsZero() {
+		prov.RecordedAt = r.CreatedAt
+	}
+	r.Provenance = prov
+	return r
+}
+
+// HasProvenance reports whether the edge carries the minimum auditability (a
+// sensor name and a non-zero observation time). The evidence graph rejects an
+// edge for which this is false.
+func (r Relationship) HasProvenance() bool { return r.Provenance.Valid() }
 
 // IsInference reports whether this edge encodes a probabilistic claim (as
 // opposed to a direct restatement of observation).
