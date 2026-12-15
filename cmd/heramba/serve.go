@@ -21,6 +21,7 @@ import (
 	"github.com/Armur-Ai/heramba/internal/decoy"
 	"github.com/Armur-Ai/heramba/internal/edge"
 	"github.com/Armur-Ai/heramba/internal/egress"
+	"github.com/Armur-Ai/heramba/internal/enforce"
 	"github.com/Armur-Ai/heramba/internal/event"
 	"github.com/Armur-Ai/heramba/internal/evidence"
 	"github.com/Armur-Ai/heramba/internal/intel"
@@ -218,13 +219,13 @@ func runServe(args []string) {
 		enfState = "misconfigured: " + err.Error()
 	}
 	fmt.Printf("  ENFORCE: adapter %q [%s] — %s; %s\n", caps.Name, caps.Description, enfState, armed)
-	switch egressFW.Mode() {
-	case egress.ModeEnforce:
-		fmt.Printf("  EGRESS: deny-by-default firewall ON (%d allowed host(s)); out-of-policy upstream dials are blocked.\n", len(cfg.Egress.AllowedHosts))
-	case egress.ModeObserve:
-		fmt.Println("  EGRESS: observe (logs-not-blocks): out-of-policy upstream dials are reported, not blocked.")
-	default:
-		fmt.Println("  EGRESS: firewall off (set egress.enabled + allowed_hosts to contain callbacks).")
+	// Report the egress firewall through the same enforcement framework
+	// (InlineControl) so every mechanism — minted adapter + inline control — is
+	// surfaced uniformly.
+	egressHealth := enforce.NewEgressControl(egressFW).Health(context.Background())
+	fmt.Printf("  EGRESS: %s — %s\n", egressHealth.Name, egressHealth.Detail)
+	if egressFW.Mode() == egress.ModeOff {
+		fmt.Println("          (set egress.enabled + allowed_hosts to contain callbacks/SSRF/exfil)")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
