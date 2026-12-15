@@ -31,6 +31,7 @@ type Engine struct {
 	policy    Policy
 	mode      Mode
 	exec      Executor
+	kernel    *Kernel // the guardrail chokepoint every enforcement crosses
 	now       Clock
 	disabled  bool // emergency kill-switch: when true, nothing is enforced
 	active    map[evidence.ID]*ActionExecution
@@ -39,18 +40,37 @@ type Engine struct {
 }
 
 // NewEngine builds an engine. A nil executor is allowed (pure shadow/testing).
+// The engine owns a guardrail Kernel built from the same policy and mode: every
+// action it enforces is minted by that kernel, so there is no engine path to a
+// real effect that bypasses the deterministic guardrail (H1-ACT-06).
 func NewEngine(policy Policy, mode Mode, exec Executor) *Engine {
 	return &Engine{
 		policy: policy,
 		mode:   mode,
 		exec:   exec,
+		kernel: NewKernel(policy, mode, nil),
 		now:    func() time.Time { return time.Now().UTC() },
 		active: map[evidence.ID]*ActionExecution{},
 	}
 }
 
-// SetClock overrides the clock (tests).
-func (e *Engine) SetClock(c Clock) { e.now = c }
+// SetClock overrides the clock (tests). The kernel shares the engine's clock so
+// an authorised action's timestamp matches its enforcement.
+func (e *Engine) SetClock(c Clock) { e.now = c; e.kernel.SetClock(c) }
+
+// SetBudget installs a blast-radius budget the engine's kernel applies to every
+// enforced action. A nil budget (the default) means no aggregate cap.
+func (e *Engine) SetBudget(b *BlastBudget) { e.kernel.budget = b }
+
+// effectivePosture is the posture the kernel runs under for this engine right
+// now: enforce only when the mode is enforce, the kill-switch is off, and an
+// executor is wired. Otherwise observe/shadow (validated, never enforced).
+func (e *Engine) effectivePosture() Mode {
+	if e.mode == ModeEnforce && !e.disabled && e.exec != nil {
+		return ModeEnforce
+	}
+	return ModeShadow
+}
 
 // SetAuditSink registers a callback invoked for every audit record.
 func (e *Engine) SetAuditSink(f func(ActionExecution)) { e.auditSink = f }
@@ -81,32 +101,34 @@ func (e *Engine) Submit(a Action) ActionExecution {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	dec := e.policy.Evaluate(a)
-	ex := ActionExecution{Action: a, Decision: dec, Status: StatusProposed}
+	res := e.kernel.decide(Recommend(a), e.effectivePosture(), false, "")
+	ex := ActionExecution{Action: a, Decision: res.PolicyDecision, Status: StatusProposed}
 
-	switch dec.Verdict {
+	switch res.Decision.Verdict {
 	case VerdictDeny:
 		ex.Status = StatusRejected
+		if res.Decision.Has(ReasonBudgetExceeded) {
+			ex.Notes = append(ex.Notes, "denied by blast-radius budget")
+		}
 		return e.record(ex)
 	case VerdictNeedApproval:
 		ex.Status = StatusPending
 		ex.Notes = append(ex.Notes, "awaiting operator approval")
 		e.active[a.ID] = &ex
 		return e.record(ex)
-	}
-
-	// Allowed. In shadow mode or when disabled, we validate + audit but do not
-	// enforce.
-	if e.mode == ModeShadow || e.disabled {
+	case VerdictDryRunOnly:
 		ex.Status = StatusDryRun
 		why := "shadow mode: validated, not enforced"
 		if e.disabled {
 			why = "enforcement disabled: validated, not enforced"
+		} else if e.exec == nil {
+			why = "no executor wired: validated, not enforced"
 		}
 		ex.Notes = append(ex.Notes, why)
 		return e.record(ex)
 	}
-	return e.enforceLocked(&ex)
+	// Allowed and minted by the kernel: enforce the authorised action.
+	return e.enforceLocked(&ex, *res.Authorized)
 }
 
 // Approve enforces a previously-pending action (operator action). It re-checks
@@ -119,23 +141,28 @@ func (e *Engine) Approve(id evidence.ID, approver string) (ActionExecution, erro
 		return ActionExecution{}, errors.New("strategy: no pending action with that id")
 	}
 	ex.Notes = append(ex.Notes, "approved by "+approver)
-	if e.mode == ModeShadow || e.disabled {
+	// Re-run the chokepoint with the approval satisfied. A hard deny or an
+	// exhausted budget still refuses; shadow/disabled still will not enforce.
+	res := e.kernel.decide(Recommend(ex.Action), e.effectivePosture(), true, approver)
+	switch res.Decision.Verdict {
+	case VerdictAllow:
+		return e.enforceLocked(ex, *res.Authorized), nil
+	case VerdictDeny:
+		ex.Status = StatusRejected
+		ex.Notes = append(ex.Notes, "approved but denied by guardrail kernel")
+		return e.record(*ex), nil
+	default: // dry-run-only
 		ex.Status = StatusDryRun
 		ex.Notes = append(ex.Notes, "approved but not enforced (shadow/disabled)")
 		return e.record(*ex), nil
 	}
-	return e.enforceLocked(ex), nil
 }
 
-// enforceLocked performs the actual enforcement via the executor and schedules
-// expiry. Caller holds the lock.
-func (e *Engine) enforceLocked(ex *ActionExecution) ActionExecution {
-	if e.exec == nil {
-		ex.Status = StatusDryRun
-		ex.Notes = append(ex.Notes, "no executor wired: validated, not enforced")
-		return e.record(*ex)
-	}
-	token, err := e.exec.Enforce(ex.Action)
+// enforceLocked performs the actual enforcement of a kernel-minted authorised
+// action via the guarded Enforce entrypoint and schedules expiry. Caller holds
+// the lock.
+func (e *Engine) enforceLocked(ex *ActionExecution, aa AuthorizedAction) ActionExecution {
+	token, err := Enforce(e.exec, aa)
 	if err != nil {
 		ex.Status = StatusRejected
 		ex.Notes = append(ex.Notes, "executor error (fail-safe, no enforcement): "+err.Error())
