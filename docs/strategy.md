@@ -27,12 +27,26 @@ an attacker (or a compromised LLM proposal) can populate that the policy trusts.
 An LLM may *propose* an action, but the proposal takes exactly the same gate —
 there is no path from text to enforcement.
 
+## The guardrail kernel — recommendation vs authorised action
+
+The policy gate is formalised as a **guardrail kernel**: the single chokepoint
+every proposed action crosses before enforcement. A `Recommendation` (what the
+planner or an AI assistant produces) is inert — it confers no authority. Only
+the kernel can mint an `AuthorizedAction`, and that type cannot be constructed
+outside the package, so there is no enforcement path that skips the kernel. The
+kernel returns one of four machine-checkable decisions — `allow`, `deny`,
+`need_approval`, `dry_run_only` — each with enumerated reason codes and a bound
+`policy_version`, and it caps the aggregate blast radius of individually-
+permissible actions with a per-scope **budget**. Full design, guarantees, and
+limitations: [the guardrail kernel](security/guardrail-kernel.md).
+
 ## Shadow by default; approval, expiry, rollback
 
 The `Engine` defaults to **shadow mode**: actions are validated and audited but
 never enforced. In enforce mode, the real effect happens only through a bounded
-`Executor` — the single external-effect path — and only after policy allows,
-approval is granted where required, and the kill-switch is off.
+`Executor` — the single external-effect path — reached only via a kernel-minted
+authorisation, and only after policy allows, approval is granted where required,
+and the kill-switch is off.
 
 - **Approval** — medium+ impact actions are `pending` until an operator approves.
 - **Expiry** — every enforced action has a duration; `Tick` auto-rolls-back on
