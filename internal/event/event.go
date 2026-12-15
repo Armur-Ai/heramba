@@ -42,14 +42,15 @@ func (s Severity) String() string {
 type Kind string
 
 const (
-	KindDecoyHit        Kind = "decoy_hit"        // a request touched a decoy endpoint
-	KindCanaryTriggered Kind = "canary_triggered" // a planted canary token was used
-	KindAgenticTraffic  Kind = "agentic_traffic"  // behavioral classifier crossed threshold
-	KindEgressBlocked   Kind = "egress_blocked"   // an out-of-policy callback was denied
-	KindRateLimited     Kind = "rate_limited"     // a source exceeded its request-rate budget
-	KindCounterDeployed Kind = "counter_deployed" // a counter-agent prompt decoy was injected
-	KindProbe           Kind = "probe"            // suspicious probing of real surface
-	KindIntegrityDrift  Kind = "integrity_drift"  // protected state changed out-of-band (no authorised change)
+	KindDecoyHit           Kind = "decoy_hit"           // a request touched a decoy endpoint
+	KindCanaryTriggered    Kind = "canary_triggered"    // a planted canary token was used
+	KindAgenticTraffic     Kind = "agentic_traffic"     // behavioral classifier crossed threshold
+	KindEgressBlocked      Kind = "egress_blocked"      // an out-of-policy callback was denied
+	KindRateLimited        Kind = "rate_limited"        // a source exceeded its request-rate budget
+	KindCounterDeployed    Kind = "counter_deployed"    // a counter-agent prompt decoy was injected
+	KindProbe              Kind = "probe"               // suspicious probing of real surface
+	KindIntegrityDrift     Kind = "integrity_drift"     // protected state changed out-of-band (no authorised change)
+	KindInvariantViolation Kind = "invariant_violation" // a security invariant no longer holds in the protected environment
 )
 
 // Event is one detection. It is JSON-serializable for alert sinks and audit.
