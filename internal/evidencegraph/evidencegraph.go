@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Armur-Ai/heramba/internal/assetgraph"
 	"github.com/Armur-Ai/heramba/internal/campaign"
 	"github.com/Armur-Ai/heramba/internal/evidence"
 )
@@ -74,6 +75,12 @@ type Graph struct {
 	// and the set of observations that have been retracted.
 	hyps      map[evidence.ID]*evidence.Hypothesis
 	retracted map[evidence.ID]bool
+
+	// asset/attack-path layer (H2-GRAPH-08): the wired assetgraph and the
+	// mapping from evidence resource nodes to its nodes. Defender-only; it is
+	// exposed outward only through assetgraph's fail-closed serializer.
+	assets     *assetgraph.Graph
+	assetLinks map[evidence.ID]string
 }
 
 // New returns an empty, unbounded temporal evidence graph.
