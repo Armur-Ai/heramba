@@ -47,6 +47,13 @@ type spend struct {
 // reservation is an atomic check-and-record so two concurrent actions can never
 // both consume the last of a budget.
 //
+// The budget keeps a running total per subject and globally, and prunes expired
+// spends by dropping the time-ordered prefix, so Reserve is amortised O(1) (each
+// spend is pruned exactly once) regardless of the cap size. This assumes the
+// clock is monotonic non-decreasing, which it is for real time and for every
+// test clock here; spends are therefore appended in non-decreasing time order
+// and the expired ones always form a prefix.
+//
 // A nil *BlastBudget means "no budget configured" — every method is nil-safe and
 // treats a nil budget as unlimited, so the kernel can hold an optional budget
 // without nil checks at the call site.
@@ -57,7 +64,9 @@ type BlastBudget struct {
 	maxGlobal  int // max aggregate weight across all subjects per window; 0 = unlimited
 	now        Clock
 	perSubject map[string][]spend
+	subjTotal  map[string]int // running sum of unexpired weights per subject
 	global     []spend
+	globalTot  int // running sum of unexpired global weights
 }
 
 // NewBlastBudget builds a budget capping each scope subject to maxPerSubject
@@ -70,6 +79,7 @@ func NewBlastBudget(window time.Duration, maxPerSubject int) *BlastBudget {
 		maxPerSubj: maxPerSubject,
 		now:        func() time.Time { return time.Now().UTC() },
 		perSubject: map[string][]spend{},
+		subjTotal:  map[string]int{},
 	}
 }
 
@@ -106,37 +116,48 @@ func subjectKey(s Scope) string {
 	return kind + ":" + id
 }
 
-// prune drops spends older than the window. Caller holds the lock.
-func (b *BlastBudget) prune(now time.Time) {
+// pruneSubject drops the expired (time-ordered) prefix of one subject's spends
+// and keeps its running total in sync. Caller holds the lock.
+func (b *BlastBudget) pruneSubject(key string, now time.Time) {
+	spends := b.perSubject[key]
+	if len(spends) == 0 {
+		return
+	}
 	cutoff := now.Add(-b.window)
-	for k, spends := range b.perSubject {
-		kept := spends[:0]
-		for _, sp := range spends {
-			if sp.at.After(cutoff) {
-				kept = append(kept, sp)
-			}
-		}
-		if len(kept) == 0 {
-			delete(b.perSubject, k)
-		} else {
-			b.perSubject[k] = kept
-		}
+	i, removed := 0, 0
+	for i < len(spends) && !spends[i].at.After(cutoff) {
+		removed += spends[i].weight
+		i++
 	}
-	gkept := b.global[:0]
-	for _, sp := range b.global {
-		if sp.at.After(cutoff) {
-			gkept = append(gkept, sp)
-		}
+	if i == 0 {
+		return
 	}
-	b.global = gkept
+	b.subjTotal[key] -= removed
+	if i == len(spends) {
+		delete(b.perSubject, key)
+		delete(b.subjTotal, key)
+		return
+	}
+	b.perSubject[key] = spends[i:]
 }
 
-func sumWeights(spends []spend) int {
-	total := 0
-	for _, sp := range spends {
-		total += sp.weight
+// pruneGlobal drops the expired prefix of the global spend log and keeps the
+// running global total in sync. Caller holds the lock.
+func (b *BlastBudget) pruneGlobal(now time.Time) {
+	if len(b.global) == 0 {
+		return
 	}
-	return total
+	cutoff := now.Add(-b.window)
+	i, removed := 0, 0
+	for i < len(b.global) && !b.global[i].at.After(cutoff) {
+		removed += b.global[i].weight
+		i++
+	}
+	if i == 0 {
+		return
+	}
+	b.globalTot -= removed
+	b.global = b.global[i:]
 }
 
 // Reserve atomically checks a proposed action's impact weight against both the
@@ -164,17 +185,20 @@ func (b *BlastBudget) Reserve(scope Scope, impact Impact) (ok bool, usedBefore i
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	b.prune(now)
+	b.pruneSubject(key, now)
+	b.pruneGlobal(now)
 
-	usedSubj := sumWeights(b.perSubject[key])
+	usedSubj := b.subjTotal[key]
 	if b.maxPerSubj > 0 && usedSubj+weight > b.maxPerSubj {
 		return false, usedSubj
 	}
-	if b.maxGlobal > 0 && sumWeights(b.global)+weight > b.maxGlobal {
+	if b.maxGlobal > 0 && b.globalTot+weight > b.maxGlobal {
 		return false, usedSubj
 	}
 	b.perSubject[key] = append(b.perSubject[key], spend{at: now, weight: weight})
+	b.subjTotal[key] += weight
 	b.global = append(b.global, spend{at: now, weight: weight})
+	b.globalTot += weight
 	return true, usedSubj
 }
 
@@ -186,6 +210,7 @@ func (b *BlastBudget) Used(scope Scope) int {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.prune(b.now())
-	return sumWeights(b.perSubject[subjectKey(scope)])
+	key := subjectKey(scope)
+	b.pruneSubject(key, b.now())
+	return b.subjTotal[key]
 }
