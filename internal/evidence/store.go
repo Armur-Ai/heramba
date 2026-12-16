@@ -41,6 +41,7 @@ type Store struct {
 	facts  map[ID]Fact
 	hyps   map[ID]*Hypothesis
 	rels   map[ID]Relationship
+	dedup  map[string]ID // DedupKey -> stored event ID, for idempotent ingestion
 
 	w  io.Writer // append sink (nil = in-memory only)
 	bw *bufio.Writer
@@ -54,6 +55,7 @@ func NewStore() *Store {
 		facts:  map[ID]Fact{},
 		hyps:   map[ID]*Hypothesis{},
 		rels:   map[ID]Relationship{},
+		dedup:  map[string]ID{},
 	}
 }
 
@@ -286,6 +288,7 @@ func (s *Store) loadRecord(env envelope) error {
 			return err
 		}
 		s.events[e.ID] = e
+		s.dedup[DedupKey(e)] = e.ID // idempotency survives a restart/reload
 	case TypeFact:
 		var f Fact
 		if err := json.Unmarshal(env.Record, &f); err != nil {
