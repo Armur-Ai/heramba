@@ -34,7 +34,33 @@ func (e SecurityEvent) Validate() error {
 	if !e.Provenance.Valid() {
 		return invalid("security_event missing provenance (sensor + observed_at required)")
 	}
+	if !e.Outcome.valid() {
+		return invalid("security_event unknown outcome %q", e.Outcome)
+	}
+	if !e.DataClassification.valid() {
+		return invalid("security_event unknown data_classification %q", e.DataClassification)
+	}
 	return nil
+}
+
+// valid reports whether an outcome, if set, is a defined value.
+func (o Outcome) valid() bool {
+	switch o {
+	case OutcomeUnknown, OutcomeSuccess, OutcomeFailure, OutcomeDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// valid reports whether a classification, if set, is a defined value.
+func (c DataClass) valid() bool {
+	switch c {
+	case ClassUnclassified, ClassPublic, ClassInternal, ClassConfidential, ClassRestricted:
+		return true
+	default:
+		return false
+	}
 }
 
 // Validate checks a Fact: it must restate at least one SecurityEvent, since a

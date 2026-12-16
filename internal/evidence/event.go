@@ -20,11 +20,21 @@ const (
 	StageDeceptionTouch Stage = "deception_touch" // touched a decoy / canary (zero-FP)
 )
 
-// SecurityEvent is the normalized, versioned currency of the intelligence
-// plane. It wraps the raw detail of a data-plane detection with the metadata
-// correlation needs: a stable ID, provenance, a source *key* (not an identity),
-// an optional target, a confidence, a tentative stage, and free-form
-// attributes. It is the atomic Observation unit that higher layers link.
+// SecurityEvent is the ONE canonical, versioned currency of the intelligence
+// plane (H1-EVT-01). It wraps the raw detail of a data-plane detection with the
+// metadata correlation needs: a stable ID, provenance, a source *key* (not an
+// identity), an optional target, a confidence, a tentative stage, and the
+// canonical reference/category/classification fields.
+//
+// The flat data-plane event.Event is the edge-local *projection* of this type:
+// FromDetection lifts a projection into the canonical event, and the mapping is
+// documented in docs/architecture/event-model.md. Every field added beyond the
+// original core is optional (omitempty) so existing producers stay valid while
+// richer sensors populate the full model.
+//
+// Where the roadmap's field set is already covered by existing structure it is
+// NOT duplicated: sensor_id, observed_at, and ingested_at live in Provenance
+// (Sensor / ObservedAt / RecordedAt); evidence_ref is EvidenceRef.
 type SecurityEvent struct {
 	Schema     int               `json:"schema"`
 	ID         ID                `json:"id"`
@@ -37,6 +47,18 @@ type SecurityEvent struct {
 	Detail     string            `json:"detail,omitempty"`
 	Attributes map[string]string `json:"attributes,omitempty"` // normalized labels (method, ua, path…)
 	Provenance Provenance        `json:"provenance"`
+
+	// Canonical convergence fields (H1-EVT-01). All optional.
+	Tenant             string         `json:"tenant,omitempty"`              // tenant scope (customer sovereignty)
+	SourceType         string         `json:"source_type,omitempty"`         // producing source class: "http_edge", "auth", "network"…
+	Refs               Refs           `json:"refs,omitempty"`                // entity/session/identity/resource/service/environment keys
+	EventCategory      EventCategory  `json:"event_category,omitempty"`      // domain of the observation
+	ActionCategory     ActionCategory `json:"action_category,omitempty"`     // normalized action
+	Outcome            Outcome        `json:"outcome,omitempty"`             // success/failure/denied/unknown
+	EvidenceRef        ID             `json:"evidence_ref,omitempty"`        // pointer to a stored raw/supporting record
+	DataClassification DataClass      `json:"data_classification,omitempty"` // sensitivity of carried data
+	CorrelationID      string         `json:"correlation_id,omitempty"`      // one incident traced across planes
+	PolicyVersion      string         `json:"policy_version,omitempty"`      // policy in force when observed
 }
 
 // NewSecurityEvent builds a normalized event with a fresh ID and the current
@@ -77,6 +99,51 @@ func (e SecurityEvent) WithStage(s Stage) SecurityEvent {
 	e.Stage = s
 	return e
 }
+
+// --- Canonical-field builders (H1-EVT-01). All chainable, all optional. ---
+
+// WithTenant scopes the event to a tenant.
+func (e SecurityEvent) WithTenant(t string) SecurityEvent { e.Tenant = t; return e }
+
+// WithSourceType sets the producing source class.
+func (e SecurityEvent) WithSourceType(s string) SecurityEvent { e.SourceType = s; return e }
+
+// WithRefs sets the typed entity references.
+func (e SecurityEvent) WithRefs(r Refs) SecurityEvent { e.Refs = r; return e }
+
+// WithCategory sets the event and action categories.
+func (e SecurityEvent) WithCategory(ev EventCategory, act ActionCategory) SecurityEvent {
+	e.EventCategory = ev
+	e.ActionCategory = act
+	return e
+}
+
+// WithOutcome sets the observed outcome.
+func (e SecurityEvent) WithOutcome(o Outcome) SecurityEvent { e.Outcome = o; return e }
+
+// WithEvidenceRef points the event at a stored supporting record.
+func (e SecurityEvent) WithEvidenceRef(id ID) SecurityEvent { e.EvidenceRef = id; return e }
+
+// WithDataClass sets the data sensitivity classification.
+func (e SecurityEvent) WithDataClass(c DataClass) SecurityEvent { e.DataClassification = c; return e }
+
+// WithCorrelationID tags the event with an incident correlation ID so one
+// incident is traceable edge→intel→decision→enforcement→verify (H1-EVT-09 seam).
+func (e SecurityEvent) WithCorrelationID(id string) SecurityEvent { e.CorrelationID = id; return e }
+
+// WithPolicyVersion records the policy in force when the event was observed.
+func (e SecurityEvent) WithPolicyVersion(v string) SecurityEvent { e.PolicyVersion = v; return e }
+
+// --- Canonical accessors mapping to Provenance (no duplicated storage). ---
+
+// SensorID returns the producing sensor (canonical sensor_id == Provenance.Sensor).
+func (e SecurityEvent) SensorID() string { return e.Provenance.Sensor }
+
+// ObservedAt returns when the event happened in the world.
+func (e SecurityEvent) ObservedAt() time.Time { return e.Provenance.ObservedAt }
+
+// IngestedAt returns when Heramba ingested it (canonical ingested_at).
+func (e SecurityEvent) IngestedAt() time.Time { return e.Provenance.RecordedAt }
 
 // FromDetection lifts a flat data-plane event.Event into a normalized
 // SecurityEvent, carrying its confidence and labels and attaching provenance.
