@@ -45,6 +45,7 @@ type Pipeline struct {
 	mu         sync.Mutex
 	store      *evidence.Store
 	collectors []Collector
+	sensors    []Sensor // collectors that also declare capabilities + health
 	health     map[string]*Health
 	seen       map[string]struct{} // idempotency keys already ingested
 	// MaxPerPass bounds how many events a single Ingest pass will accept from
@@ -69,6 +70,27 @@ func (p *Pipeline) Add(c Collector) {
 	defer p.mu.Unlock()
 	p.collectors = append(p.collectors, c)
 	p.health[c.Name()] = &Health{Name: c.Name(), Healthy: true}
+}
+
+// AddSensor registers a capability-declaring Sensor. It is also a Collector
+// (Sensor embeds Collector), so it ingests exactly like one, and additionally
+// contributes to the engine-wide telemetry-health snapshot (H1-PERC-05).
+func (p *Pipeline) AddSensor(s Sensor) {
+	p.mu.Lock()
+	p.sensors = append(p.sensors, s)
+	p.mu.Unlock()
+	p.Add(s)
+}
+
+// Telemetry returns the engine-wide perception-health snapshot: each registered
+// sensor's state plus the aggregate uncertainty degraded/missing telemetry
+// forces onto the fusion layer. A down or silent sensor raises uncertainty; it
+// is never reported as "all clear" (invariant 6).
+func (p *Pipeline) Telemetry() TelemetrySnapshot {
+	p.mu.Lock()
+	sensors := append([]Sensor(nil), p.sensors...)
+	p.mu.Unlock()
+	return SnapshotFrom(sensors)
 }
 
 // idempotencyKey collapses duplicate reports of the same underlying event. Two
