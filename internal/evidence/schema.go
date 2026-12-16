@@ -29,10 +29,26 @@ import (
 	"time"
 )
 
-// SchemaVersion is the evidence wire-format version. Bump it only on an
-// incompatible change; the store records it on every persisted record so old
-// logs can be read (or explicitly rejected) by a newer binary.
-const SchemaVersion = 1
+// SchemaVersion is the current evidence wire-format version, stamped on every
+// record a running binary produces.
+//
+// Bump policy (H1-EVT-02): bump SchemaVersion on any change to a record's shape.
+// Purely *additive* optional fields stay backward-readable — an old reader
+// unmarshals a newer record and simply ignores the fields it does not know — so
+// an additive bump also raises MinSchemaVersion's reach, not MinSchemaVersion
+// itself. Raise MinSchemaVersion only when a version can no longer be migrated
+// forward. Every supported old version must have a registered migration
+// (schema_registry.go) that advances it one step at a time to the current
+// version; the store migrates on read before it validates.
+//
+// v1 -> v2 (H1-EVT-01): the canonical SecurityEvent gained tenant, typed refs,
+// event/action categories, outcome, data classification, correlation and
+// policy-version fields — all additive and optional.
+const SchemaVersion = 2
+
+// MinSchemaVersion is the oldest schema the current binary can still read (after
+// migration). A record older than this is skipped on load rather than guessed at.
+const MinSchemaVersion = 1
 
 // ID is a time-sortable, globally-unique evidence identifier. The leading
 // component is a big-endian unix-nanosecond timestamp so lexical order is

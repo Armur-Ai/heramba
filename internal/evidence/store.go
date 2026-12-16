@@ -257,7 +257,9 @@ func (s *Store) loadBytes(data []byte) (int, error) {
 		if err := json.Unmarshal(raw, &env); err != nil {
 			return skipped, fmt.Errorf("evidence log line %d: %w", line, err)
 		}
-		if env.Schema != SchemaVersion {
+		if !supportedSchema(env.Schema) {
+			// Newer than this reader, or older than MinSchemaVersion: skip rather
+			// than guess. Forward/backward compatibility is explicit, not implicit.
 			skipped++
 			continue
 		}
@@ -275,6 +277,11 @@ func (s *Store) loadRecord(env envelope) error {
 		if err := json.Unmarshal(env.Record, &e); err != nil {
 			return err
 		}
+		// Migrate an older record forward to the current schema before validating.
+		e, err := MigrateEvent(e)
+		if err != nil {
+			return err
+		}
 		if err := e.Validate(); err != nil {
 			return err
 		}
@@ -284,6 +291,11 @@ func (s *Store) loadRecord(env envelope) error {
 		if err := json.Unmarshal(env.Record, &f); err != nil {
 			return err
 		}
+		v, err := restampCurrent(f.Schema)
+		if err != nil {
+			return err
+		}
+		f.Schema = v
 		if err := f.Validate(); err != nil {
 			return err
 		}
@@ -293,6 +305,11 @@ func (s *Store) loadRecord(env envelope) error {
 		if err := json.Unmarshal(env.Record, &h); err != nil {
 			return err
 		}
+		v, err := restampCurrent(h.Schema)
+		if err != nil {
+			return err
+		}
+		h.Schema = v
 		if err := h.Validate(); err != nil {
 			return err
 		}
@@ -302,6 +319,11 @@ func (s *Store) loadRecord(env envelope) error {
 		if err := json.Unmarshal(env.Record, &r); err != nil {
 			return err
 		}
+		v, err := restampCurrent(r.Schema)
+		if err != nil {
+			return err
+		}
+		r.Schema = v
 		if err := r.Validate(); err != nil {
 			return err
 		}
