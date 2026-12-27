@@ -10,7 +10,7 @@ type fakeScanner struct {
 	res  Result
 }
 
-func (f fakeScanner) Name() string                        { return f.name }
+func (f fakeScanner) Name() string                            { return f.name }
 func (f fakeScanner) Scan(_ context.Context, _ Target) Result { return f.res }
 
 func TestRegistryRunCollectsEveryScanner(t *testing.T) {
