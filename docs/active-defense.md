@@ -1,4 +1,4 @@
-# Active defense: the `heramba trap` endpoint
+# Active defense: an AI agent tarpit with `heramba trap`
 
 This is the guide to Heramba's active-defense plane — what it does, why it is
 safe, and a hands-on walk-through of the `heramba trap` command with real,

@@ -1,6 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/hero.jpg" alt="Heramba — active-deception defense for the app and API layer: trap autonomous attackers in deception before they find anything real" width="100%">
+# Heramba: FREE ARTEX Defense Against Autonomous AI Attacks
+
+<img src="docs/assets/hero.jpg" alt="Heramba — free ARTEX defense and AI agent honeypot: active-deception defense for the app and API layer: trap autonomous attackers in deception before they find anything real" width="100%">
 
 <p>
   <img alt="status" src="https://img.shields.io/badge/status-pre--release-f5b35a">
@@ -10,11 +12,24 @@
   <img alt="detection" src="https://img.shields.io/badge/deception-zero%20false%20positive-3ddc97">
 </p>
 
-**Active-deception & counter-agent defense for the app/API layer.**
-Deny the attacker clean ground truth — and trap autonomous agents in deception —
-instead of matching payloads (WAF) or watching hosts (EDR).
+**Detect, trap and slow down AI agent attacks on your web apps and APIs.**
+A self-hosted AI honeypot, deception proxy and tarpit in one Go binary.
 
 </div>
+
+**Looking for an open source ARTEX defense?** Heramba is **free to self-host** in
+front of your own apps, and all of the engine's code is public. It is built for
+**ARTEX-style attacks**, where autonomous AI agents map your site, probe for
+secrets and retry at machine speed. Heramba plants decoy endpoints and canary
+tokens in their path, so the agent's own reconnaissance gives it away.
+
+- **ARTEX detection:** decoy hits, canary tokens and behavioral scoring, with alerts to Splunk, Datadog, Elasticsearch or syslog
+- **AI agent honeypot:** fake `.env`, `.git`, AWS credential and admin paths that real users never request
+- **Slow the attack down:** tarpits, fabricated leads and rate limits that burn an agent's time and budget
+
+**[How to detect and stop ARTEX attacks →](docs/artex-defense.md)** · **[Quickstart →](#quickstart)**
+
+<sub>License: source-available under FSL-1.1-ALv2. Each release becomes Apache-2.0 open source after two years. [Details](#contributing--license)</sub>
 
 ---
 
@@ -44,7 +59,7 @@ instead of matching payloads (WAF) or watching hosts (EDR).
 
 </div>
 
-## Why
+## Why autonomous AI attacks need a different defense
 
 <img src="docs/assets/positioning.svg" alt="Defense for the age of autonomous offense: WAF and EDR vs Heramba" width="100%">
 
@@ -292,17 +307,17 @@ See the [CHANGELOG](CHANGELOG.md). Deep dives:
 [evidence model](docs/evidence.md) · [campaign intelligence](docs/campaign.md) ·
 [strategy & containment](docs/strategy.md) · [decoys & canaries](docs/decoys.md) ·
 [classifier](docs/classifier.md) · [signal denial](docs/signal-denial.md) ·
-[counter-agent](docs/counter-agent.md) · [metrics](docs/metrics.md) ·
+[counter-agent](docs/counter-agent.md) · [ARTEX defense](docs/artex-defense.md) · [metrics](docs/metrics.md) ·
 [deployment](docs/deployment.md) · [threat model](docs/threat-model.md) ·
 [research protocol](docs/research/protocol.md) · [reproducibility](docs/research/reproducibility.md) ·
 [labs](labs/)
 
-## Open source vs commercial
+## Free community engine vs commercial
 
 The engine is genuinely useful standalone and stays that way. The commercial
 tier adds what's valuable at scale and can't be copied off a laptop —
 AI-augmented classification, believable decoy *content*, managed cross-customer
-threat intelligence, and hosted operations. The OSS engine never has a basic
+threat intelligence, and hosted operations. The free engine never has a basic
 withheld; it just doesn't ship the premium layers. (Boundary and rationale:
 [docs/](docs/).)
 

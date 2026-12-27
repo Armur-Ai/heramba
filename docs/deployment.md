@@ -1,4 +1,4 @@
-# Deployment
+# Deploying Heramba: self-hosted AI attack defense
 
 Heramba is a single static Go binary. Start in **observe** mode in front of your
 app, watch the detections, then opt into **protect** when you trust them.

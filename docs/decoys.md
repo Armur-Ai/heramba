@@ -1,4 +1,4 @@
-# Decoys & canary tokens
+# Decoys & canary tokens: an AI agent honeypot for your app
 
 Deception is Heramba's sharpest signal. A legitimate user never requests a decoy
 path or uses a canary token, so **any hit is an attacker** — the detection

@@ -1,6 +1,6 @@
 apiVersion: v2
 name: heramba
-description: Active-deception edge proxy for the app/API layer (observe by default)
+description: Free, self-hosted ARTEX defense. Deception proxy and AI agent honeypot for web apps and APIs (observe by default)
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
@@ -12,5 +12,10 @@ keywords:
   - deception
   - honeypot
   - edge-proxy
+  - artex
+  - artex-defense
+  - ai-security
+  - ai-agents
+  - canary-tokens
 maintainers:
   - name: Armur-Ai

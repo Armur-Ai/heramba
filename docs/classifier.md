@@ -1,4 +1,4 @@
-# Agentic-traffic classifier
+# Agentic-traffic classifier: detecting AI agent attacks
 
 Heramba scores how automated/agentic each request source looks. The classifier
 is **deterministic and explainable** — it never calls an LLM. The detection path

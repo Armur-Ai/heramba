@@ -1,4 +1,4 @@
-# Counter-agent deception
+# Counter-agent deception: trapping ARTEX-style AI agents
 
 Autonomous assessment agents (ARTEX-style tools) don't just send requests — they
 *read and reason over* the content they get back, then chase the most promising
